@@ -523,6 +523,33 @@ check('…the account taken by another device: the pass of the old device is ref
 check('…the hour of the login over: the pass is over too', (() => { sim.advance(3600000); return code(wc(passS, 'REPORT')) === 'auth'; })());
 S = login('chan_t', PW.chan, 8).session;
 
+/* ---------- a link with no time limit, for a QR code (user, 11 Dec 2026) ---------- */
+{
+  // an account with no password yet: the password cells emptied by hand (the people of the test have all set one by now)
+  const fresh = (key) => { const r = rowOf(sim, key); r.cells[12] = ''; r.cells[13] = ''; S = login('chan_t', PW.chan, 8).session; return person(S, key); };
+  const a = fresh('kitti_s');
+  const fl = post('admin.link', { session: S, ref: a.ref, role: 'User', end: a.end, forever: true }); raws.push(fl.token);
+  check('the main admin issues a link with no time limit for a first password', fl.ok && fl.forever === true && fl.action === 'CREATE' && fl.expiresAt > Date.UTC(9000, 0, 1), fl);
+  check('…BACKLOG says so', /ไม่จำกัดเวลา/.test(lastLog()[13]) && lastLog()[2] === 'LINK_GENERATED');
+  sim.advance(400 * 24 * 3600000); S = login('chan_t', PW.chan, 8).session;
+  const fi = post('link.info', { token: fl.token });
+  check('…still open more than a year later, and the page is told it has no time limit', fi.ok && fi.forever === true, fi);
+  check('…sets the password once', use(fl.token, 'Forever-Link-Pass-09').ok && code(use(fl.token, 'Forever-Link-Pass-09')) === 'link_invalid' && code(post('link.info', { token: fl.token })) === 'link_invalid');
+  check('…a normal link is told it has a time limit', post('link.info', { token: (() => { const b = fresh('somchai_t'); const t = post('admin.link', { session: S, ref: b.ref, role: 'User', end: b.end }); raws.push(t.token); return t.token; })() }).forever === false);
+  const b = fresh('somchai_t'), Wn = login('weera_t', PW.weera, 6).session;
+  check('another administrator cannot issue one', code(post('admin.link', { session: Wn, ref: person(Wn, 'somchai_t').ref, role: 'User', forever: true })) === 'forbidden');
+  S = login('chan_t', PW.chan, 8).session;
+  const had = person(S, 'kitti_s');
+  check('not for an account that has a password already (a reset stays 30 minutes)', had.hasPw && code(post('admin.link', { session: S, ref: had.ref, role: had.role, end: had.end, forever: true })) === 'forbidden');
+  const f1 = post('admin.link', { session: S, ref: b.ref, role: 'User', end: b.end, forever: true }); raws.push(f1.token);
+  const f2 = post('admin.link', { session: S, ref: b.ref, role: 'User', end: b.end }); raws.push(f2.token);
+  check('a new link for the same person cancels the one with no time limit', f1.ok && f2.ok && f2.forever === false && code(post('link.info', { token: f1.token })) === 'link_invalid' && post('link.info', { token: f2.token }).ok);
+  const f3 = post('admin.link', { session: S, ref: b.ref, role: 'User', end: b.end, forever: true }); raws.push(f3.token);
+  check('a wrong date of birth 5 times still cancels it', (() => { for (let i = 0; i < 4; i++) use(f3.token, 'Some-Password-07', '1990-02-02'); return code(use(f3.token, 'Some-Password-07', '1990-02-02')) === 'link_invalid' && code(post('link.info', { token: f3.token })) === 'link_invalid'; })());
+  PW.forever = 'Forever-Link-Pass-09';
+  check('…and kitti_s logs in with the password set through the link with no time limit', !!login('kitti_s', PW.forever, 11).session);
+}
+
 /* ---------- what is left in the sheets ---------- */
 const everything = JSON.stringify([sim.sheet(DB, 'DATABASE LOGIN'), sim.sheet(DB, 'LINK TOKEN'), sim.sheet(LOG), sim.tabs(BDB).map((t) => t.rows), sim.tabs(BLOG).map((t) => t.rows), Object.keys(sim.props).filter((k) => k !== 'SECRET').map((k) => [k, sim.props[k]])]);
 check('no password is anywhere in the sheets, the backup files or the script properties', !Object.values(PW).concat(['Text-Birth-Pass-08', 'Some-Password-07']).some((p) => everything.includes(p)));

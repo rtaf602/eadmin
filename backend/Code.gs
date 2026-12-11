@@ -44,6 +44,9 @@ const OPT = {
   awaySeconds: 30,            // เครื่องเดิมไม่ถามระบบมานานเท่านี้ ถือว่าไม่ได้เปิดหน้าเว็บอยู่ เครื่องใหม่เข้าใช้งานได้
   backupKeepDays: 60,         // ไฟล์ BACKUP LOGIN DATABASE เก็บแท็บรายวันกี่วัน (แท็บสุดท้ายของแต่ละเดือนเก็บถาวร)
   linkMinutes: 30,            // อายุของ One Time Link
+  // ลิงก์ไม่จำกัดเวลา (ทำ QR Code แจกรายคน ผู้ใช้สั่ง 11 ธ.ค. 2026): Admin หลักเท่านั้น และเฉพาะการสร้าง Password ครั้งแรก
+  //   ยังใช้ได้ครั้งเดียว ลิงก์ใหม่ของคนเดียวกันยกเลิกลิงก์เดิม และยังต้องยืนยันวันเกิด (ผิด 5 ครั้งลิงก์ถูกยกเลิก)
+  foreverUntil: Date.UTC(9999, 11, 31),
   maxBirthAttempts: 5,        // กรอกวันเกิดผิดได้กี่ครั้งก่อนลิงก์ถูกยกเลิก
   minPasswordLength: 10,
   maxPasswordLength: 200,
@@ -692,10 +695,10 @@ function mark_(ctx, link, used, attempts) {
   if (used) { sh.getRange(link.row, 7).setValue(used); link.used = used; }
   if (attempts !== undefined) { sh.getRange(link.row, 8).setValue(attempts); link.attempts = attempts; }
 }
-function newLink_(ctx, username, action) {
+function newLink_(ctx, username, action, forever) {
   const raw = b64_(randomBytes_()).replace(/=+$/, '');
   const id = 'LK-' + Utilities.formatDate(new Date(ctx.now), OPT.tz, 'yyyyMMdd-HHmmss') + '-' + hex_(randomBytes_()).slice(0, 4);
-  const expire = ctx.now + OPT.linkMinutes * 60000;
+  const expire = forever ? OPT.foreverUntil : ctx.now + OPT.linkMinutes * 60000;
   tokens_(ctx).sh.appendRow([id, tokenHash_(raw), username, action, new Date(ctx.now), new Date(expire), 'FALSE', 0]);
   return { raw: raw, id: id, expire: expire };
 }
@@ -722,6 +725,7 @@ function liveLink_(ctx, token) {
   if (link.used !== 'FALSE') throw err_('link_invalid', MSG.link);
   return link;
 }
+function forever_(link) { return link.expire >= OPT.foreverUntil; }
 function ownerOf_(ctx, link) { const who = db_(ctx).people.filter(function (p) { return p.username.toLowerCase() === link.username; }); return who.length === 1 ? who[0] : null; }
 
 // one row per event, added at the bottom. Never a password, a salt, a hash or a token.
@@ -903,13 +907,15 @@ function opAdminLink_(ctx, req) {
   const miss = missing_(t);
   if (miss.length) throw err_('incomplete', 'ข้อมูลของคนนี้ในชีทยังไม่ครบ ขาด: ' + miss.join(', '));
   const username = savedUser_(ctx, t, o), role = roleFor_(ctx, t, o, req.role), end = endFor_(t, o, req.end);
-  const action = t.hash ? 'RESET' : 'CREATE', note = endNote_(t, end);
+  const action = t.hash ? 'RESET' : 'CREATE', note = endNote_(t, end), forever = req.forever === true;
+  if (forever && !isSuper_(ctx, a)) throw err_('forbidden', 'ลิงก์ไม่จำกัดเวลาออกได้เฉพาะ ' + superName_(ctx));
+  if (forever && action !== 'CREATE') throw err_('forbidden', 'ลิงก์ไม่จำกัดเวลาใช้ได้เฉพาะการสร้าง Password ครั้งแรก บัญชีนี้ตั้ง Password แล้ว ให้ใช้ลิงก์ 30 นาที');
   revoke_(ctx, [username], t, a.username);
   if (role !== t.role) setCell_(ctx, t, 'role', role);
   if (note) setEnd_(ctx, t, end);
-  const link = newLink_(ctx, username, action);
-  backlog_(ctx, { action: action, event: 'LINK_GENERATED', p: t, role: role, roleOld: role !== t.role ? t.role : '', admin: a.username, link: link, note: note });
-  return { token: link.raw, linkId: link.id, expiresAt: link.expire, action: action, username: username, role: role };
+  const link = newLink_(ctx, username, action, forever);
+  backlog_(ctx, { action: action, event: 'LINK_GENERATED', p: t, role: role, roleOld: role !== t.role ? t.role : '', admin: a.username, link: link, note: [forever ? 'ลิงก์ไม่จำกัดเวลา (QR Code)' : '', note].filter(String).join(' · ') });
+  return { token: link.raw, linkId: link.id, expiresAt: link.expire, forever: forever, action: action, username: username, role: role };
 }
 
 // เปลี่ยน Username: the main administrator only. Written over the old one at once; no link, and the password, the
@@ -1051,7 +1057,7 @@ function opWebCheck_(ctx, req) {
 function opLinkInfo_(ctx, req) {
   const link = liveLink_(ctx, req.token), t = ownerOf_(ctx, link);
   if (!t) throw err_('link_invalid', MSG.link);
-  return { username: t.username, action: link.action, expiresAt: link.expire, minPasswordLength: OPT.minPasswordLength };
+  return { username: t.username, action: link.action, expiresAt: link.expire, forever: forever_(link), minPasswordLength: OPT.minPasswordLength };
 }
 
 // The person sets the password. The date of birth is compared here; the page is only told right or wrong.

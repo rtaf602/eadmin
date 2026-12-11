@@ -359,6 +359,30 @@ check('at phone width no page scrolls sideways', fit1 && fit2 && (await fits()),
   await H.page.goto(sim.siteUrl + '?admin'); await H.page.click('#out'); await H.page.waitForSelector('#login:not([hidden])');
 }
 
+/* ---------- a link with no time limit and its QR code (user, 11 Dec 2026) ---------- */
+{
+  const Q = await device('qr');
+  { const r = rowOf(sim, 'kitti_s'); r.cells[12] = ''; r.cells[13] = ''; }               // an account with no password yet
+  let st = await Q.login('chan_t', PW.chan, 8);
+  if (st === 'waiting') { await Q.page.waitForSelector('#inside:not([hidden])', { timeout: 40000 }); st = 'in'; }
+  await Q.admin(); await Q.pick('กิตติ');
+  check('QR: the main admin sees "ไม่จำกัดเวลา" for an account with no password', st === 'in' && (await Q.page.isVisible('#fv-box')), st);
+  await Q.page.check('#forever'); await Q.page.selectOption('#role', 'User'); await Q.save();
+  const qurl = await Q.page.inputValue('#lk-url');
+  const dark = await Q.page.evaluate(() => { const c = document.getElementById('lk-qr'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 60) n++; return n; });
+  check('QR: the link is made with no time limit, the QR code is drawn with the name, and it can be saved', /token=/.test(qurl) && (await Q.page.innerText('#lk-left')) === 'ไม่จำกัดเวลา' && dark > 20000 && (await Q.page.isEnabled('#lk-save')) && /บันทึกรูป QR Code แล้วมอบให้/.test(await Q.page.innerText('#done')), [await Q.page.innerText('#lk-left'), dark]);
+  const dl = Q.page.waitForEvent('download'); await Q.page.click('#lk-save'); const file = await dl;
+  check('QR: the picture is saved as QR_<username>.png', file.suggestedFilename() === 'QR_kitti_s.png', file.suggestedFilename());
+  await Q.page.screenshot({ path: path.join(OUT, 'admin-qr.png'), fullPage: true });
+  await Q.pick('ชาญ');
+  check('QR: not offered for an account that has a password', await Q.page.isHidden('#fv-box'));
+  const P2 = await device('qr-person');
+  await P2.page.goto(qurl); await P2.page.waitForSelector('#form:not([hidden])');
+  check('QR: the page that sets the password says it has no time limit', /ไม่จำกัดเวลา/.test(await P2.page.innerText('#form')), await P2.page.innerText('#form'));
+  const res = await P2.setPassword(qurl, 'Qr-Code-Password-10');
+  check('QR: the password is set, and the link cannot be used again', /สร้าง Password สำเร็จ/.test(res) && /ใช้ไม่ได้|หมดอายุ|ไม่ถูกต้อง/.test(await P2.setPassword(qurl, 'Qr-Code-Password-11')), res);
+}
+
 await browser.close(); sim.close();
 console.log(bad.length ? bad.length + ' check(s) FAILED' : 'all checks passed');
 console.log('errors:', JSON.stringify(bad.concat(errors)));

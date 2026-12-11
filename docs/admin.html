@@ -93,6 +93,13 @@
           <p class="hint" id="end-hint"></p>
         </fieldset>
 
+        <!-- a link with no time limit, for a QR code given to the person: the main administrator, first password only (user, 11 Dec 2026) -->
+        <fieldset class="step" id="fv-box" hidden>
+          <legend><span class="no" aria-hidden="true"></span>อายุของลิงก์</legend>
+          <label class="chk"><input type="checkbox" id="forever"> ไม่จำกัดเวลา (สำหรับทำ QR Code แจกรายคน)</label>
+          <p class="hint">ยังใช้ได้ครั้งเดียว ต้องยืนยันวันเกิด และถูกยกเลิกเมื่อออกลิงก์ใหม่ให้คนเดียวกัน · ใครได้ QR นี้ไปพร้อมวันเกิดของเจ้าของบัญชีจะตั้ง Password แทนได้ จึงควรมอบให้เจ้าตัวโดยตรง</p>
+        </fieldset>
+
         <div class="note warn" id="selfc" hidden>
           <p><b class="t">คุณกำลังลด Role ของตัวเอง</b> หลังบันทึก คุณจะเข้าหน้า Admin ไม่ได้อีก และเปลี่ยนกลับเองไม่ได้ ต้องให้ <span class="mono" id="selfc-main"></span> แก้ให้</p>
           <div class="actions">
@@ -138,6 +145,10 @@
           <button type="button" class="btn" id="lk-copy">คัดลอกลิงก์</button>
         </div>
         <p class="timer"><span id="lk-left">30:00</span><small id="lk-state"></small></p>
+        <div class="qr">
+          <canvas id="lk-qr" width="600" height="700" aria-label="QR Code ของลิงก์"></canvas>
+          <button type="button" class="btn" id="lk-save">บันทึกรูป QR Code</button>
+        </div>
         <p class="hint">ลิงก์นี้แสดงครั้งเดียว ถ้าปิดหรือโหลดหน้านี้ใหม่ก่อนคัดลอก ต้อง Generate ใหม่ ระบบเก็บเฉพาะค่า hash ของลิงก์ ไม่เก็บตัวลิงก์</p>
       </section>
     </aside>
@@ -168,6 +179,7 @@
 
 <script src="assets/config.js"></script>
 <script src="assets/app.js"></script>
+<script src="assets/qrcode.js"></script>
 <script>
 (() => {
   'use strict';
@@ -371,9 +383,25 @@
     const left = last.expiresAt - now(), ok = left > 0;
     $('lk-for').innerHTML = esc(last.name) + ' <span class="chip">' + (last.action === 'RESET' ? 'Reset Password' : 'สร้าง Password ครั้งแรก') + '</span> <span class="chip">' + esc(last.linkId) + '</span>';
     $('lk-url').value = last.url;
-    $('lk-left').textContent = ok ? mmss(left) : '00:00';
-    $('lk-state').textContent = ok ? 'ใช้ได้ครั้งเดียว และหมดอายุเมื่อครบ ' + linkMinutes + ' นาที' : 'หมดอายุแล้ว';
-    $('lk-copy').disabled = !ok;
+    $('lk-left').textContent = last.forever ? 'ไม่จำกัดเวลา' : ok ? mmss(left) : '00:00';
+    $('lk-state').textContent = last.forever ? 'ใช้ได้ครั้งเดียว จนกว่าจะใช้หรือออกลิงก์ใหม่' : ok ? 'ใช้ได้ครั้งเดียว และหมดอายุเมื่อครบ ' + linkMinutes + ' นาที' : 'หมดอายุแล้ว';
+    $('lk-copy').disabled = !ok; $('lk-save').disabled = !ok;
+    if (last.qrFor !== last.url) { drawQR(); last.qrFor = last.url; }
+  }
+  // the QR code of the link with the name under it, ready to save as a picture and print
+  function drawQR() {
+    const cv = $('lk-qr'), g = cv.getContext('2d'), qr = qrcode(0, 'M');
+    qr.addData(last.url); qr.make();
+    const n = qr.getModuleCount(), cell = Math.floor(520 / (n + 8)), size = cell * (n + 8), x0 = (cv.width - size) / 2;
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = '#000';
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.isDark(r, c)) g.fillRect(x0 + (c + 4) * cell, 30 + (r + 4) * cell, cell, cell);
+    g.textAlign = 'center'; g.fillStyle = '#111';
+    const y = 30 + size + 40, fit = (t, px, w) => { let s = px; do { g.font = (w || '') + ' ' + s + 'px Sarabun, Tahoma, sans-serif'; s -= 2; } while (g.measureText(t).width > cv.width - 40 && s > 12); };
+    fit(last.name, 34, 'bold'); g.fillText(last.name, cv.width / 2, y);
+    fit('Username: ' + last.username, 28); g.fillText('Username: ' + last.username, cv.width / 2, y + 44);
+    const note = (last.action === 'RESET' ? 'Reset Password' : 'สร้าง Password ครั้งแรก') + ' · ใช้ได้ครั้งเดียว' + (last.forever ? '' : ' · ภายใน ' + linkMinutes + ' นาที');
+    g.fillStyle = '#555'; fit(note, 22); g.fillText(note, cv.width / 2, y + 84);
   }
   function drawBackup() {
     $('bk').hidden = !backup.length;
@@ -419,6 +447,8 @@
       + ' · Role ของบัญชีบอกแค่ว่าเข้าหน้า Admin ได้หรือไม่' + (me.isSuper ? ' Role ในแต่ละเว็บกำหนดที่ "สิทธิ์เข้าใช้งานเว็บ"' : '');
     $('role').disabled = !o.role || busy;
     disableDP('end', !o.end);
+    $('fv-box').hidden = !(me.isSuper && !t.hasPw && m !== 'role' && !o.why);
+    $('forever').disabled = busy;
     $('end-hint').textContent = t.isSuper ? 'บัญชีนี้ไม่มีวันสิ้นสุดการใช้งาน' : 'เว้นว่างทั้งสามช่อง = ไม่จำกัด ใช้งานได้ถึงสิ้นวันที่ระบุ และ Login ไม่ได้ตั้งแต่วันถัดไป';
     const p = problem();
     $('go').disabled = !!p || busy;
@@ -460,10 +490,11 @@
         const r = await api('admin.role', { ref: t.ref, role, end });
         text = 'บันทึกแล้ว ' + full(t) + ' มี Role ' + r.role + (r.end !== (t.end || '') ? ' · วันสิ้นสุดการใช้งาน: ' + (r.end ? fmtD(r.end) : 'ไม่จำกัด') : '');
       } else {
-        const r = await api('admin.link', { ref: t.ref, role, end });
+        const forever = !$('fv-box').hidden && $('forever').checked;
+        const r = await api('admin.link', Object.assign({ ref: t.ref, role, end }, forever ? { forever: true } : {}));
         const u = new URL('set-password.html', location.href); u.search = ''; u.hash = 'token=' + r.token;
-        last = { url: u.href, linkId: r.linkId, expiresAt: r.expiresAt, action: r.action, name: full(t) };
-        text = 'สร้าง One Time Link แล้ว ส่งลิงก์ให้ ' + full(t) + ' ภายใน ' + linkMinutes + ' นาที';
+        last = { url: u.href, linkId: r.linkId, expiresAt: r.expiresAt, forever: !!r.forever, action: r.action, name: full(t), username: r.username };
+        text = r.forever ? 'สร้างลิงก์ไม่จำกัดเวลาแล้ว บันทึกรูป QR Code แล้วมอบให้ ' + full(t) + ' (ลิงก์และ QR แสดงครั้งเดียว)' : 'สร้าง One Time Link แล้ว ส่งลิงก์ให้ ' + full(t) + ' ภายใน ' + linkMinutes + ' นาที';
       }
     } catch (er) { busy = false; confirmSelf = false; fail = er.message || 'บันทึกไม่สำเร็จ ลองอีกครั้ง'; draw(); if (er.code === 'stale') load(t.ref); return; }
     busy = false; confirmSelf = false;
@@ -477,6 +508,12 @@
   });
   $('selfc-yes').addEventListener('click', () => { if (!busy) commit(); });
   $('selfc-no').addEventListener('click', () => { confirmSelf = false; $('role').value = target.role; draw(); });
+  $('lk-save').addEventListener('click', () => {
+    if (!last) return;
+    const a = document.createElement('a');
+    a.download = 'QR_' + (last.username || 'link') + '.png'; a.href = $('lk-qr').toDataURL('image/png');
+    document.body.appendChild(a); a.click(); a.remove();
+  });
   $('lk-copy').addEventListener('click', () => {
     const inp = $('lk-url'), btn = $('lk-copy'), back = (t, ms) => { btn.textContent = t; setTimeout(() => { btn.textContent = 'คัดลอกลิงก์'; }, ms); };
     const byHand = () => { inp.focus(); inp.select(); back('เลือกไว้แล้ว กด Ctrl+C', 2600); };
